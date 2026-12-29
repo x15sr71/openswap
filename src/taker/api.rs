@@ -1,7 +1,7 @@
 //! Taker API for both Legacy (ECDSA) and Taproot (MuSig2) protocols.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     convert::TryFrom,
     fs,
     net::{SocketAddr, TcpStream},
@@ -496,6 +496,9 @@ pub(crate) struct OngoingSwapState {
     pub(crate) incoming_swapcoins: Vec<IncomingSwapCoin>,
     /// Watch-only swapcoins for intermediate hops (between makers).
     pub(crate) watchonly_swapcoins: Vec<WatchOnlySwapCoin>,
+    /// For each maker but the last, by index: the pubkeys of its outgoing
+    /// contracts in contract order. Its handover keys must derive to these.
+    pub(crate) handover_pubkeys: HashMap<usize, Vec<PublicKey>>,
     /// Multisig nonces for each outgoing swapcoin (Legacy only, used in ProofOfFunding).
     /// Empty for Taproot swaps.
     pub(crate) multisig_nonces: Vec<SecretKey>,
@@ -1303,6 +1306,7 @@ impl Taker {
             outgoing_swapcoins: Vec::new(),
             incoming_swapcoins: Vec::new(),
             watchonly_swapcoins: Vec::new(),
+            handover_pubkeys: HashMap::new(),
             multisig_nonces: Vec::new(),
             hashlock_nonces: Vec::new(),
             spare_makers: Vec::new(),
@@ -3605,12 +3609,6 @@ impl Taker {
                             MakerToTakerMessage::LegacyPrivateKeyHandover(handover)
                             | MakerToTakerMessage::TaprootPrivateKeyHandover(handover) => {
                                 log::info!("Received private key from maker {}", i);
-                                if handover.privkeys.is_empty() {
-                                    return Err(TakerError::General(format!(
-                                        "Empty privkey response from maker {}",
-                                        i
-                                    )));
-                                }
                                 Ok(handover.privkeys.iter().map(|p| p.key).collect())
                             }
                             _ => Err(TakerError::General(format!(
@@ -3660,49 +3658,11 @@ impl Taker {
                 num_makers
             );
 
-            // For the last maker: validate and set their privkey on taker's incoming swapcoins.
-            // Derive the public key from the received private key and verify it matches
-            // the expected other_pubkey on the incoming swapcoins, preventing a malicious
-            // maker from sending a garbage key that would make funds unspendable.
-            if i == num_makers - 1 {
-                let secp = bitcoin::secp256k1::Secp256k1::new();
-                let incoming = &self.swap_state()?.incoming_swapcoins;
-                // `zip` stops at the shorter side, so a short reply would leave
-                // later swapcoins without the key that makes them spendable.
-                if received_privkeys.len() != incoming.len() {
-                    self.note_proven_violation(i);
-                    return Err(TakerError::General(format!(
-                        "Last maker {} sent {} private keys for {} incoming swapcoins",
-                        i,
-                        received_privkeys.len(),
-                        incoming.len()
-                    )));
-                }
+            // Checked before the keys go anywhere: a wrong key is this maker's
+            // violation, not the next maker's failure.
+            self.check_handover_keys(i, &received_privkeys)?;
 
-                for (incoming, received_privkey) in incoming.iter().zip(received_privkeys.iter()) {
-                    let derived_pubkey = PublicKey {
-                        compressed: true,
-                        inner: bitcoin::secp256k1::PublicKey::from_secret_key(
-                            &secp,
-                            received_privkey,
-                        ),
-                    };
-                    // Without the expected key there is nothing to check against,
-                    // and an unchecked key can leave the coin unspendable.
-                    let Some(expected_pubkey) = incoming.other_pubkey else {
-                        return Err(TakerError::General(format!(
-                            "Incoming swapcoin has no expected pubkey to check maker {i}'s key"
-                        )));
-                    };
-                    if derived_pubkey != expected_pubkey {
-                        self.note_proven_violation(i);
-                        return Err(TakerError::General(format!(
-                            "Last maker {} sent incorrect private key: derived pubkey {} \
-                             does not match expected {}",
-                            i, derived_pubkey, expected_pubkey
-                        )));
-                    }
-                }
+            if i + 1 == num_makers {
                 for (incoming, received_privkey) in self
                     .swap_state_mut()?
                     .incoming_swapcoins
@@ -3720,6 +3680,50 @@ impl Taker {
             current_privkeys = received_privkeys;
         }
 
+        Ok(())
+    }
+
+    /// Checks that maker `i`'s handover keys derive to the pubkeys of its
+    /// outgoing contracts, in order, and bans it if they don't. The last
+    /// maker's outgoing contracts are our incoming swapcoins.
+    fn check_handover_keys(&self, i: usize, received: &[SecretKey]) -> Result<(), TakerError> {
+        let swap = self.swap_state()?;
+        let expected = if i + 1 == swap.makers.len() {
+            swap.incoming_swapcoins
+                .iter()
+                .map(|coin| coin.other_pubkey)
+                .collect()
+        } else {
+            swap.handover_pubkeys.get(&i).cloned()
+        };
+        // Without the expected keys there is nothing to check against, and an
+        // unchecked key can leave the coin unspendable.
+        let expected = expected.ok_or_else(|| {
+            TakerError::General(format!("No expected pubkeys to check maker {i}'s keys"))
+        })?;
+        if received.len() != expected.len() {
+            self.note_proven_violation(i);
+            return Err(TakerError::General(format!(
+                "Maker {} sent {} private keys for {} outgoing contracts",
+                i,
+                received.len(),
+                expected.len()
+            )));
+        }
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        for (received, expected) in received.iter().zip(&expected) {
+            let derived = PublicKey {
+                compressed: true,
+                inner: bitcoin::secp256k1::PublicKey::from_secret_key(&secp, received),
+            };
+            if derived != *expected {
+                self.note_proven_violation(i);
+                return Err(TakerError::General(format!(
+                    "Maker {} sent incorrect private key: derived pubkey {} does not match expected {}",
+                    i, derived, expected
+                )));
+            }
+        }
         Ok(())
     }
 

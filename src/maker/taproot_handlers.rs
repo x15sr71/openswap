@@ -799,6 +799,22 @@ fn process_taproot_handover<M: Maker>(
             bitcoin::secp256k1::SecretKey::from_slice(&[7u8; 32]).expect("valid test key");
         privkeys.iter_mut().for_each(|p| p.key = wrong_key);
     }
+    #[cfg(feature = "integration-test")]
+    if maker.behavior() == MakerBehavior::SendTooFewHandoverKeys {
+        log::warn!(
+            "[{}] Test behavior: handing over one key too few",
+            maker.network_port()
+        );
+        privkeys.pop();
+    }
+    #[cfg(feature = "integration-test")]
+    if maker.behavior() == MakerBehavior::SendReversedHandoverKeys {
+        log::warn!(
+            "[{}] Test behavior: handing over the keys in reverse order",
+            maker.network_port()
+        );
+        privkeys.reverse();
+    }
 
     let response = PrivateKeyHandover {
         id: handover.id,
