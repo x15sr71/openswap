@@ -1086,6 +1086,32 @@ fn process_legacy_handover<M: Maker>(
         privkeys.len()
     );
 
+    #[cfg(feature = "integration-test")]
+    if maker.behavior() == super::handlers::MakerBehavior::SendWrongHandoverKey {
+        log::warn!(
+            "[{}] Test behavior: handing over the wrong private key",
+            maker.network_port()
+        );
+        let wrong_key = SecretKey::from_slice(&[7u8; 32]).expect("valid test key");
+        privkeys.iter_mut().for_each(|p| p.key = wrong_key);
+    }
+    #[cfg(feature = "integration-test")]
+    if maker.behavior() == super::handlers::MakerBehavior::SendTooFewHandoverKeys {
+        log::warn!(
+            "[{}] Test behavior: handing over one key too few",
+            maker.network_port()
+        );
+        privkeys.pop();
+    }
+    #[cfg(feature = "integration-test")]
+    if maker.behavior() == super::handlers::MakerBehavior::SendReversedHandoverKeys {
+        log::warn!(
+            "[{}] Test behavior: handing over the keys in reverse order",
+            maker.network_port()
+        );
+        privkeys.reverse();
+    }
+
     let response = PrivateKeyHandover {
         id: handover.id,
         privkeys,

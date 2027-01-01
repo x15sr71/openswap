@@ -540,7 +540,10 @@ impl Taker {
                             wallet.add_watchonly_swapcoins(&swap_id, watchonly.clone());
                             wallet.save_to_disk()?;
                         }
-                        self.swap_state_mut()?.watchonly_swapcoins.extend(watchonly);
+                        let swap = self.swap_state_mut()?;
+                        swap.watchonly_swapcoins.extend(watchonly);
+                        swap.handover_pubkeys
+                            .insert(i, maker_contract.pubkeys.clone());
                     }
 
                     // Wait for this maker's funding (contract) tx to be broadcast and

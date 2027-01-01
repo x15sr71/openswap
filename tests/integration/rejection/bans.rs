@@ -4,7 +4,7 @@
 use bitcoin::Amount;
 use bitcoind::bitcoincore_rpc::RpcApi;
 use openswap::{
-    maker::MakerServer,
+    maker::{MakerBehavior, MakerServer},
     protocol::common_messages::ProtocolVersion,
     taker::{BanReason, BanRecord, MakerState, SwapParams, UnavailableReason, UnavailableState},
 };
@@ -275,4 +275,114 @@ fn wrong_handover_key_bans_the_last_maker(world: &mut World, params: SwapParams)
     assert_balances!(world; { taker: { regular: 14_500_000, swap: 497_039, contract: 0 } });
 
     info!("Wrong handover key test completed successfully!");
+}
+
+/// A maker takes the keys it was owed and hands back keys that do not match its
+/// outgoing contracts. The taker catches it before passing them on: that maker
+/// is banned, and the next maker is neither contacted nor blamed.
+#[world_test(
+    backend = BitcoindBackend,
+    makers = behaviors.len(),
+    maker_behaviors = behaviors.clone(),
+    takers = [Normal],
+    setup = [
+        fund_taker_default(3),
+        fund_makers_default(),
+        start_makers_without_sync(120),
+        mine(1),
+    ],
+    swap(protocol = protocol, sats = 500_000, makers = behaviors.len(), tx_count = splits),
+    cases = [
+        /// The first Taproot maker sends a wrong key.
+        wrong_handover_key_bans_the_first_maker(
+            protocol = ProtocolVersion::Taproot,
+            behaviors = vec![MakerBehavior::SendWrongHandoverKey, MakerBehavior::Normal],
+            splits = 2,
+            culprit = 0,
+            failure = "Maker 0 sent incorrect private key",
+        ),
+        /// The first Legacy maker sends a wrong key.
+        legacy_wrong_handover_key_bans_the_first_maker(
+            protocol = ProtocolVersion::Legacy,
+            behaviors = vec![MakerBehavior::SendWrongHandoverKey, MakerBehavior::Normal],
+            splits = 2,
+            culprit = 0,
+            failure = "Maker 0 sent incorrect private key",
+        ),
+        /// The middle of three makers sends a wrong key.
+        wrong_handover_key_bans_a_middle_maker(
+            protocol = ProtocolVersion::Taproot,
+            behaviors = vec![
+                MakerBehavior::Normal,
+                MakerBehavior::SendWrongHandoverKey,
+                MakerBehavior::Normal,
+            ],
+            splits = 2,
+            culprit = 1,
+            failure = "Maker 1 sent incorrect private key",
+        ),
+        /// Every key sent is right, but not for the contract in its place.
+        reversed_handover_keys_ban_the_first_maker(
+            protocol = ProtocolVersion::Taproot,
+            behaviors = vec![MakerBehavior::SendReversedHandoverKeys, MakerBehavior::Normal],
+            splits = 2,
+            culprit = 0,
+            failure = "Maker 0 sent incorrect private key",
+        ),
+        /// Every key sent is right, but one is missing.
+        too_few_handover_keys_bans_the_first_maker(
+            protocol = ProtocolVersion::Taproot,
+            behaviors = vec![MakerBehavior::SendTooFewHandoverKeys, MakerBehavior::Normal],
+            splits = 3,
+            culprit = 0,
+            failure = "Maker 0 sent 2 private keys for 3 outgoing contracts",
+        ),
+        /// With one contract, one key too few is an empty reply.
+        no_handover_keys_bans_the_first_maker(
+            protocol = ProtocolVersion::Legacy,
+            behaviors = vec![MakerBehavior::SendTooFewHandoverKeys, MakerBehavior::Normal],
+            splits = 1,
+            culprit = 0,
+            failure = "Maker 0 sent 0 private keys for 1 outgoing contracts",
+        ),
+        /// An empty reply from the last maker, whose keys the taker needs itself.
+        no_handover_keys_bans_the_last_maker(
+            protocol = ProtocolVersion::Taproot,
+            behaviors = vec![MakerBehavior::Normal, MakerBehavior::SendTooFewHandoverKeys],
+            splits = 1,
+            culprit = 1,
+            failure = "Maker 1 sent 0 private keys for 1 outgoing contracts",
+        ),
+    ],
+)]
+fn run_bad_handover_keys(world: &mut World, culprit: usize, failure: &str, params: SwapParams) {
+    let err = world
+        .taker_mut()
+        .swap_fails(params, "a swap with bad handover keys must fail");
+    assert!(
+        format!("{err:?}").contains(failure),
+        "expected {:?}, got {:?}",
+        failure,
+        err
+    );
+
+    for maker in 0..world.makers().len() {
+        assert_eq!(
+            world.maker_ban_reason(maker),
+            (maker == culprit).then_some(BanReason::ProvenViolation),
+            "only maker {culprit} must be banned, checking maker {maker}"
+        );
+    }
+    let log = fs::read_to_string(world.taker_log_path()).unwrap();
+    assert!(
+        !log.contains(&format!("Sending privkey to maker {}", culprit + 1)),
+        "the keys must not reach the next maker"
+    );
+
+    wait_until!(
+        Duration::from_secs(300),
+        every Duration::from_secs(5),
+        "background recovery to complete",
+        world.taker().inner().is_recovery_complete()
+    );
 }

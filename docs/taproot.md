@@ -185,7 +185,9 @@ Before funding, the taker draws one random hashlock nonce per maker. The hashloc
     - Creates both partial signatures with MuSig2 and aggregates them
     - Broadcasts the sweep transaction
 
-32. Taker → Maker1: TakerHello          (new connection)
+32. Taker checks that each of Maker0's keys matches the pubkeys in Maker0's contract data.
+    A wrong or missing key bans Maker0, and nothing is relayed.
+    Taker → Maker1: TakerHello          (new connection)
 33. Maker1 → Taker: MakerHello
 
 34. Taker → Maker1: TaprootPrivateKeyHandover {
@@ -203,6 +205,7 @@ Before funding, the taker draws one random hashlock nonce per maker. The hashloc
 37. After sending its reply, Maker1 sweeps the Maker0→Maker1 contracts the same way.
 
 38. Taker checks that each of Maker1's keys matches the expected pubkey of its incoming contracts.
+    A wrong or missing key bans Maker1.
     Then it sweeps the Maker1→Taker contracts the same way.
 ```
 

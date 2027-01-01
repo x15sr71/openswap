@@ -77,9 +77,15 @@ pub enum MakerBehavior {
     /// Build the outgoing Taproot hashlock for a key the next hop never agreed
     /// to, keeping the contract otherwise consistent.
     WrongHashlockKey,
-    /// Take the Taproot handover keys owed to us, then hand back a key that
-    /// does not match the contract.
+    /// Take the handover keys owed to us, then hand back a key that does not
+    /// match the contract.
     SendWrongHandoverKey,
+    /// Take the handover keys owed to us, then hand back one key fewer than
+    /// our outgoing contracts need.
+    SendTooFewHandoverKeys,
+    /// Take the handover keys owed to us, then hand back the right keys in
+    /// reverse contract order.
+    SendReversedHandoverKeys,
     /// Close connection when receiving ReqContractSigsForSender (abort2 scenarios).
     CloseAtReqContractSigsForSender,
     /// Close connection when receiving ProofOfFunding (abort2 scenario).

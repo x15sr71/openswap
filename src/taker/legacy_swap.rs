@@ -677,9 +677,21 @@ impl Taker {
                     wallet.add_watchonly_swapcoins(&swap_id, watchonly_coins.clone());
                     wallet.save_to_disk()?;
                 }
-                self.swap_state_mut()?
-                    .watchonly_swapcoins
-                    .extend(watchonly_coins);
+                // Each contract's 2-of-2 pairs this maker's key with the one we
+                // chose for the next maker (checked on receipt); the other key
+                // is what it hands over.
+                let handover_pubkeys = senders_contract_txs_info
+                    .iter()
+                    .zip(&next_multisig_pubkeys)
+                    .map(|(info, next)| {
+                        let (pubkey1, pubkey2) =
+                            read_pubkeys_from_multisig_redeemscript(&info.multisig_redeemscript)?;
+                        Ok(if pubkey1 == *next { pubkey2 } else { pubkey1 })
+                    })
+                    .collect::<Result<Vec<_>, TakerError>>()?;
+                let swap = self.swap_state_mut()?;
+                swap.watchonly_swapcoins.extend(watchonly_coins);
+                swap.handover_pubkeys.insert(maker_idx, handover_pubkeys);
             }
 
             // Wait for this maker's funding to be broadcast and confirmed

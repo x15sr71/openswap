@@ -1177,6 +1177,13 @@ openswap::integration rejection::admission::taker_degrades_split_count_when_nett
 openswap::integration rejection::admission::taker_rejects_out_of_bounds_params_at_prepare
 openswap::integration rejection::admission::unfunded_cap_rejects_before_planning
 openswap::integration rejection::bans::an_unpriceable_offer_sidelines_without_banning
+openswap::integration rejection::bans::legacy_wrong_handover_key_bans_the_first_maker
+openswap::integration rejection::bans::no_handover_keys_bans_the_first_maker
+openswap::integration rejection::bans::no_handover_keys_bans_the_last_maker
+openswap::integration rejection::bans::reversed_handover_keys_ban_the_first_maker
+openswap::integration rejection::bans::too_few_handover_keys_bans_the_first_maker
+openswap::integration rejection::bans::wrong_handover_key_bans_a_middle_maker
+openswap::integration rejection::bans::wrong_handover_key_bans_the_first_maker
 openswap::integration rejection::bans::wrong_handover_key_bans_the_last_maker
 openswap::integration rejection::bans::wrong_hashlock_key_bans_its_builder
 openswap::integration rejection::bans::wrong_key_sender_signatures_ban_their_signer
